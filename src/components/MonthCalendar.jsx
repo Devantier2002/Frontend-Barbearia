@@ -1,4 +1,5 @@
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from './Icons'
+import MonthInsights from './MonthInsights'
 import {
   formatDayMonth,
   formatMonthLabel,
@@ -27,14 +28,13 @@ function getLevel(count) {
 export default function MonthCalendar({
   selectedDate,
   today,
-  summary,
+  insights,
   dayTotals,
   onSelectDate,
   onStepMonth,
 }) {
   const days = getDaysInMonth(selectedDate)
   const leadingBlanks = getFirstWeekday(selectedDate)
-  const completion = summary.total ? Math.round((summary.done / summary.total) * 100) : 0
 
   return (
     <section className="panel month-panel" aria-labelledby="month-title">
@@ -64,27 +64,7 @@ export default function MonthCalendar({
         </div>
       </header>
 
-      <div className="stat-row">
-        <article className="stat">
-          <strong>{summary.total}</strong>
-          <span>Total no mês</span>
-        </article>
-        <article className="stat stat-success">
-          <strong>{summary.done}</strong>
-          <span>Concluídos</span>
-        </article>
-        <article className="stat stat-warning">
-          <strong>{summary.pending}</strong>
-          <span>Pendentes</span>
-        </article>
-      </div>
-
-      <div className="progress" role="img" aria-label={`${completion}% dos atendimentos concluídos`}>
-        <div className="progress-track">
-          <div className="progress-fill" style={{ width: `${completion}%` }} />
-        </div>
-        <span>{completion}% concluído</span>
-      </div>
+      <MonthInsights insights={insights} />
 
       <div className="calendar" role="group" aria-label="Escolher dia do mês">
         {WEEKDAYS.map((weekday) => (
@@ -130,8 +110,8 @@ export default function MonthCalendar({
       </div>
 
       <p className="calendar-legend muted small">
-        Quanto mais dourado o dia, mais movimento. <CheckIcon size={12} /> indica dia totalmente
-        concluído.
+        Quanto mais dourado o dia, mais movimento (cancelados não contam). <CheckIcon size={12} /> indica
+        dia totalmente concluído.
       </p>
     </section>
   )

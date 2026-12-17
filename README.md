@@ -1,6 +1,6 @@
 # Agenda da barbearia (frontend)
 
-Agenda simples para o barbeiro organizar os horários do dia, marcar atendimentos como concluídos e acompanhar um dashboard mensal.
+Agenda para o barbeiro organizar os horários do dia, controlar a situação de cada atendimento (agendado, concluído, faltou, cancelado), cadastrar serviços com preço e duração e acompanhar a receita do mês.
 
 Frontend em React + Vite. O backend fica em outro repositório: [Backend-Barbearia](https://github.com/Devantier2002/Backend-Barbearia) (Express + Prisma + PostgreSQL).
 
@@ -10,6 +10,7 @@ Frontend em React + Vite. O backend fica em outro repositório: [Backend-Barbear
 - `src/api.js` — camada de requisições (timeout, mensagens de erro em português).
 - `src/components/` — telas e peças da interface (login, formulário, agenda do dia, calendário mensal, avisos).
 - `src/utils/date.js` — funções de data e formatação.
+- `src/utils/money.js`, `status.js`, `insights.js` — valores em R$ (guardados em centavos), situações do atendimento e cálculo do dashboard mensal (receita, ticket médio, faltas, serviços e horários de pico).
 - `src/index.css` / `src/App.css` — tokens de design (cores, tipografia) e estilos.
 
 ## Rodando localmente

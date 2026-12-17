@@ -113,3 +113,17 @@ export const AlertIcon = createIcon(
     <line x1="12" y1="16" x2="12.01" y2="16" />
   </>,
 )
+
+export const PencilIcon = createIcon(
+  <>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </>,
+)
+
+export const TagIcon = createIcon(
+  <>
+    <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+    <line x1="7" y1="7" x2="7.01" y2="7" />
+  </>,
+)

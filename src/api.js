@@ -98,3 +98,28 @@ export const validateSession = (token) =>
 
 export const logoutSession = (token) =>
   request('/api/auth/logout', { method: 'POST', token })
+
+export const fetchServices = (signal) =>
+  request('/api/services', { signal, message: 'Não foi possível carregar os serviços.' })
+
+export const createService = (service) =>
+  request('/api/services', {
+    method: 'POST',
+    body: service,
+    message: 'Não foi possível salvar o serviço.',
+    statusMessages: { 409: 'Já existe um serviço com esse nome (ou o limite de 50 foi atingido).' },
+  })
+
+export const updateService = (id, changes) =>
+  request(`/api/services/${id}`, {
+    method: 'PATCH',
+    body: changes,
+    message: 'Não foi possível atualizar o serviço.',
+    statusMessages: { 409: 'Já existe um serviço com esse nome.' },
+  })
+
+export const deleteService = (id) =>
+  request(`/api/services/${id}`, {
+    method: 'DELETE',
+    message: 'Não foi possível excluir o serviço.',
+  })

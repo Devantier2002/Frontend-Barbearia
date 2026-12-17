@@ -2,18 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import {
   createAppointment,
+  createService,
   deleteAppointment,
+  deleteService,
   fetchAppointmentsForMonth,
+  fetchServices,
   loginWithServer,
   logoutSession,
   updateAppointment,
+  updateService,
   validateSession,
 } from './api'
 import AppointmentForm from './components/AppointmentForm'
 import DayAgenda from './components/DayAgenda'
-import { LogOutIcon, ScissorsIcon } from './components/Icons'
+import EditAppointmentDialog from './components/EditAppointmentDialog'
+import { LogOutIcon, ScissorsIcon, TagIcon } from './components/Icons'
 import LoginScreen from './components/LoginScreen'
 import MonthCalendar from './components/MonthCalendar'
+import ServicesDialog from './components/ServicesDialog'
 import Toasts from './components/Toasts'
 import {
   formatFullDate,
@@ -26,6 +32,9 @@ import {
   shiftDate,
   shiftMonth,
 } from './utils/date'
+import { computeInsights, summarizeDay } from './utils/insights'
+import { formatBRL } from './utils/money'
+import { getStatus } from './utils/status'
 
 const SESSION_PLACEHOLDER_TOKEN = 'cookie-session'
 const TOAST_DURATION_MS = 4500
@@ -42,6 +51,9 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [services, setServices] = useState([])
+  const [editing, setEditing] = useState(null)
+  const [servicesOpen, setServicesOpen] = useState(false)
   const [toasts, setToasts] = useState([])
   const toastId = useRef(0)
 
@@ -88,6 +100,21 @@ function App() {
       .catch(() => setIsAuthenticated(false))
       .finally(() => setAuthLoading(false))
   }, [])
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+
+    fetchServices(controller.signal)
+      .then(setServices)
+      // O catálogo é opcional: sem ele o formulário usa os atalhos padrão.
+      .catch(() => null)
+
+    return () => controller.abort()
+  }, [isAuthenticated])
 
   const monthKey = getMonthKey(selectedDate)
 
@@ -138,26 +165,19 @@ function App() {
     [appointments, monthKey],
   )
 
-  const monthSummary = useMemo(() => {
-    const total = monthAppointments.length
-    const done = monthAppointments.filter((appointment) => appointment.done).length
+  const insights = useMemo(() => computeInsights(monthAppointments), [monthAppointments])
 
-    return { total, done, pending: total - done }
-  }, [monthAppointments])
-
-  const daySummary = useMemo(() => {
-    const total = dayAppointments.length
-    const done = dayAppointments.filter((appointment) => appointment.done).length
-
-    return { total, done, pending: total - done }
-  }, [dayAppointments])
+  const daySummary = useMemo(() => summarizeDay(dayAppointments), [dayAppointments])
 
   const dayTotals = useMemo(
     () =>
       monthAppointments.reduce((accumulator, appointment) => {
+        const status = getStatus(appointment)
+        if (status === 'cancelled') return accumulator
+
         const entry = accumulator[appointment.date] || { total: 0, done: 0 }
         entry.total += 1
-        if (appointment.done) entry.done += 1
+        if (status === 'done') entry.done += 1
         accumulator[appointment.date] = entry
         return accumulator
       }, {}),
@@ -166,21 +186,17 @@ function App() {
 
   const isToday = selectedDate === today
 
-  // Primeiro atendimento pendente de hoje que ainda não passou do horário atual.
+  // Primeiro atendimento agendado de hoje que ainda não passou do horário atual.
   const nextAppointment = useMemo(() => {
     if (!isToday) return null
     const currentTime = getTimeString(now)
 
     return (
-      dayAppointments.find((appointment) => !appointment.done && appointment.time >= currentTime) ||
-      null
+      dayAppointments.find(
+        (appointment) => getStatus(appointment) === 'scheduled' && appointment.time >= currentTime,
+      ) || null
     )
   }, [dayAppointments, isToday, now])
-
-  const takenTimes = useMemo(
-    () => dayAppointments.map((appointment) => appointment.time),
-    [dayAppointments],
-  )
 
   const handleLogin = async (username, password) => {
     const session = await loginWithServer(username, password)
@@ -193,6 +209,9 @@ function App() {
     setIsAuthenticated(false)
     setUser(null)
     setAppointments([])
+    setServices([])
+    setEditing(null)
+    setServicesOpen(false)
     setLoadError(false)
     setSelectedDate(getLocalISODate())
   }
@@ -208,7 +227,10 @@ function App() {
         date: selectedDate,
         client: form.client.trim(),
         time: form.time,
-        note: form.note.trim() || 'Atendimento',
+        note: form.note.trim(),
+        serviceId: form.serviceId ?? undefined,
+        priceCents: form.priceCents ?? undefined,
+        durationMin: form.durationMin ?? undefined,
       })
 
       setAppointments((current) => [created, ...current])
@@ -220,18 +242,88 @@ function App() {
     }
   }
 
-  const handleToggleDone = async (appointment) => {
-    try {
-      const updated = await updateAppointment(appointment.id, { done: !appointment.done })
+  const replaceAppointment = (updated) => {
+    setAppointments((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+  }
 
-      setAppointments((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+  const syncAfterMissing = (error) => {
+    if (error.status === 404) {
+      // Foi removido em outro aparelho: sincroniza a lista em vez de mostrar um erro confuso.
+      setReloadKey((current) => current + 1)
+    }
+  }
+
+  const handleSetStatus = async (appointment, status) => {
+    try {
+      replaceAppointment(await updateAppointment(appointment.id, { status }))
     } catch (error) {
-      if (error.status === 404) {
-        // Foi removido em outro aparelho: sincroniza a lista em vez de mostrar um erro confuso.
-        setReloadKey((current) => current + 1)
-      }
+      syncAfterMissing(error)
       handleApiError(error)
     }
+  }
+
+  const handleEditSave = async (appointment, changes) => {
+    try {
+      const updated = await updateAppointment(appointment.id, changes)
+
+      if (getMonthKey(updated.date) === monthKey) {
+        replaceAppointment(updated)
+      } else {
+        // Mudou para outro mês: sai da lista carregada.
+        setAppointments((current) => current.filter((item) => item.id !== updated.id))
+        pushToast(`Horário movido para ${formatFullDate(updated.date)}.`)
+      }
+
+      return true
+    } catch (error) {
+      syncAfterMissing(error)
+      handleApiError(error)
+      return false
+    }
+  }
+
+  const handleCreateService = async (data) => {
+    try {
+      const created = await createService(data)
+      setServices((current) =>
+        [...current, created].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+      )
+      return true
+    } catch (error) {
+      handleApiError(error)
+      return false
+    }
+  }
+
+  const handleUpdateService = async (id, data) => {
+    try {
+      const updated = await updateService(id, data)
+      setServices((current) =>
+        current
+          .map((item) => (item.id === id ? updated : item))
+          .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+      )
+      return true
+    } catch (error) {
+      handleApiError(error)
+      return false
+    }
+  }
+
+  const handleDeleteService = async (id) => {
+    try {
+      await deleteService(id)
+    } catch (error) {
+      if (error.status !== 404) {
+        handleApiError(error)
+        return false
+      }
+    }
+
+    setServices((current) => current.filter((item) => item.id !== id))
+    // Atendimentos antigos mantêm o preço; só perdem o vínculo com o serviço.
+    setReloadKey((current) => current + 1)
+    return true
   }
 
   const handleRemove = async (id) => {
@@ -284,10 +376,20 @@ function App() {
             </div>
           </div>
 
-          <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
-            <LogOutIcon size={16} />
-            Sair
-          </button>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setServicesOpen(true)}
+            >
+              <TagIcon size={16} />
+              Serviços
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
+              <LogOutIcon size={16} />
+              Sair
+            </button>
+          </div>
         </header>
 
         <main>
@@ -301,18 +403,22 @@ function App() {
                 {isToday ? 'Hoje, ' : ''}
                 {formatFullDate(selectedDate)}
                 {' · '}
-                {loading ? 'carregando agenda…' : pluralize(daySummary.total, 'horário', 'horários')}
+                {loading ? 'carregando agenda…' : pluralize(dayAppointments.length, 'horário', 'horários')}
               </p>
             </div>
 
             <dl className="hero-stats">
               <div className="stat">
                 <dt>A atender</dt>
-                <dd>{daySummary.pending}</dd>
+                <dd>{daySummary.scheduled}</dd>
               </div>
               <div className="stat stat-success">
                 <dt>Concluídos</dt>
                 <dd>{daySummary.done}</dd>
+              </div>
+              <div className="stat">
+                <dt>Receita do dia</dt>
+                <dd>{formatBRL(daySummary.revenue)}</dd>
               </div>
               <div className="stat stat-next">
                 <dt>{nextAppointment ? `Próximo · ${nextAppointment.client}` : 'Próximo'}</dt>
@@ -324,8 +430,10 @@ function App() {
           <div className="layout-grid">
             <AppointmentForm
               selectedDate={selectedDate}
-              takenTimes={takenTimes}
+              dayAppointments={dayAppointments}
+              services={services}
               onSubmit={handleCreate}
+              onManageServices={() => setServicesOpen(true)}
             />
 
             <DayAgenda
@@ -339,7 +447,8 @@ function App() {
               onChangeDate={handleChangeDate}
               onStepDay={(days) => setSelectedDate((current) => shiftDate(current, days))}
               onGoToday={() => setSelectedDate(today)}
-              onToggle={handleToggleDone}
+              onSetStatus={handleSetStatus}
+              onEdit={setEditing}
               onRemove={handleRemove}
             />
           </div>
@@ -347,13 +456,32 @@ function App() {
           <MonthCalendar
             selectedDate={selectedDate}
             today={today}
-            summary={monthSummary}
+            insights={insights}
             dayTotals={dayTotals}
             onSelectDate={setSelectedDate}
             onStepMonth={(months) => setSelectedDate((current) => shiftMonth(current, months))}
           />
         </main>
       </div>
+
+      {servicesOpen && (
+        <ServicesDialog
+          services={services}
+          onCreate={handleCreateService}
+          onUpdate={handleUpdateService}
+          onDelete={handleDeleteService}
+          onClose={() => setServicesOpen(false)}
+        />
+      )}
+
+      {editing && (
+        <EditAppointmentDialog
+          appointment={editing}
+          services={services}
+          onSave={handleEditSave}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       <Toasts toasts={toasts} onDismiss={dismissToast} />
     </>

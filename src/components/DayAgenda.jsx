@@ -5,14 +5,24 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
+  PencilIcon,
   TrashIcon,
   UndoIcon,
+  XIcon,
 } from './Icons'
 import { formatFullDate, formatWeekday, pluralize } from '../utils/date'
+import { formatBRL } from '../utils/money'
+import { STATUS_LABELS, getStatus } from '../utils/status'
 
-function AppointmentItem({ appointment, isNext, onToggle, onRemove }) {
+const STATUS_ICONS = { done: CheckIcon, no_show: AlertIcon, cancelled: XIcon, scheduled: ClockIcon }
+
+function AppointmentItem({ appointment, isNext, onSetStatus, onEdit, onRemove }) {
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
+
+  const status = getStatus(appointment)
+  const StatusIcon = STATUS_ICONS[status]
 
   const run = async (action) => {
     setBusy(true)
@@ -23,7 +33,7 @@ function AppointmentItem({ appointment, isNext, onToggle, onRemove }) {
 
   return (
     <li
-      className={`appointment${appointment.done ? ' is-done' : ''}${isNext ? ' is-next' : ''}`}
+      className={`appointment status-${status}${isNext ? ' is-next' : ''}`}
       aria-busy={busy}
     >
       <time className="appointment-time" dateTime={appointment.time}>
@@ -34,10 +44,14 @@ function AppointmentItem({ appointment, isNext, onToggle, onRemove }) {
         <strong className="appointment-client">{appointment.client}</strong>
         <span className="appointment-meta">
           <span className="tag">{appointment.note}</span>
+          {appointment.priceCents != null ? (
+            <span className="tag tag-price">{formatBRL(appointment.priceCents)}</span>
+          ) : null}
+          {appointment.durationMin ? <span className="tag">{appointment.durationMin} min</span> : null}
           {isNext ? <span className="badge">Próximo</span> : null}
-          {appointment.done ? (
-            <span className="badge badge-done">
-              <CheckIcon size={12} /> Concluído
+          {status !== 'scheduled' ? (
+            <span className={`badge badge-${status}`}>
+              <StatusIcon size={12} /> {STATUS_LABELS[status]}
             </span>
           ) : null}
         </span>
@@ -66,14 +80,43 @@ function AppointmentItem({ appointment, isNext, onToggle, onRemove }) {
           </>
         ) : (
           <>
+            {status === 'scheduled' ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-success"
+                  disabled={busy}
+                  onClick={() => run(() => onSetStatus(appointment, 'done'))}
+                >
+                  <CheckIcon size={16} /> Concluir
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-warning"
+                  disabled={busy}
+                  onClick={() => run(() => onSetStatus(appointment, 'no_show'))}
+                >
+                  <AlertIcon size={16} /> Faltou
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                disabled={busy}
+                onClick={() => run(() => onSetStatus(appointment, 'scheduled'))}
+              >
+                <UndoIcon size={16} /> Reabrir
+              </button>
+            )}
             <button
               type="button"
-              className={`btn btn-sm ${appointment.done ? 'btn-ghost' : 'btn-success'}`}
+              className="icon-button"
               disabled={busy}
-              onClick={() => run(() => onToggle(appointment))}
+              onClick={() => onEdit(appointment)}
+              aria-label={`Editar horário de ${appointment.client} às ${appointment.time}`}
             >
-              {appointment.done ? <UndoIcon size={16} /> : <CheckIcon size={16} />}
-              {appointment.done ? 'Reabrir' : 'Concluir'}
+              <PencilIcon size={18} />
             </button>
             <button
               type="button"
@@ -102,7 +145,8 @@ export default function DayAgenda({
   onChangeDate,
   onStepDay,
   onGoToday,
-  onToggle,
+  onSetStatus,
+  onEdit,
   onRemove,
 }) {
   return (
@@ -183,7 +227,8 @@ export default function DayAgenda({
               key={appointment.id}
               appointment={appointment}
               isNext={appointment.id === nextId}
-              onToggle={onToggle}
+              onSetStatus={onSetStatus}
+              onEdit={onEdit}
               onRemove={onRemove}
             />
           ))}
