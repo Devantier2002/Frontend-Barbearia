@@ -2,8 +2,11 @@
 //  - em desenvolvimento, o Vite encaminha para o backend local (vite.config.js);
 //  - na Vercel, o vercel.json encaminha para o backend.
 // Assim o cookie de login é "do próprio site", o que o Safari/iPhone aceita.
-// Para apontar direto para outro endereço, defina VITE_API_URL.
-const API_URL = import.meta.env.VITE_API_URL ?? ''
+// Para apontar direto para outro endereço, defina VITE_API_BASE_URL.
+// (O nome antigo, VITE_API_URL, é ignorado de propósito: ele ainda existe nas
+// configurações da Vercel apontando direto para o backend, o que faria o cookie de
+// login voltar a ser de terceiros.)
+const API_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 const REQUEST_TIMEOUT_MS = 20000
 
 export class ApiError extends Error {

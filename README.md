@@ -24,7 +24,7 @@ npm run dev
 
 Em desenvolvimento o front chama `/api/...` no próprio endereço e o Vite encaminha para o backend em `http://localhost:3001` (veja `vite.config.js`).
 
-Na Vercel, o `vercel.json` encaminha `/api/*` para `https://backend-barbearia.vercel.app`. Assim o navegador conversa só com o domínio do front, e o cookie de login vira "do próprio site" (necessário para o Safari/iPhone). Para apontar direto para outro endereço, defina `VITE_API_URL` nas variáveis de ambiente.
+Na Vercel, o `vercel.json` encaminha `/api/*` para `https://backend-barbearia.vercel.app`. Assim o navegador conversa só com o domínio do front, e o cookie de login vira "do próprio site" (necessário para o Safari/iPhone). Para apontar direto para outro endereço, defina `VITE_API_BASE_URL` nas variáveis de ambiente (a antiga `VITE_API_URL` é ignorada).
 
 ## Scripts
 
