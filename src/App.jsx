@@ -1,113 +1,92 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
+import {
+  createAppointment,
+  deleteAppointment,
+  fetchAppointmentsForMonth,
+  loginWithServer,
+  logoutSession,
+  updateAppointment,
+  validateSession,
+} from './api'
+import AppointmentForm from './components/AppointmentForm'
+import DayAgenda from './components/DayAgenda'
+import { LogOutIcon, ScissorsIcon } from './components/Icons'
+import LoginScreen from './components/LoginScreen'
+import MonthCalendar from './components/MonthCalendar'
+import Toasts from './components/Toasts'
+import {
+  formatFullDate,
+  formatUserName,
+  getGreeting,
+  getLocalISODate,
+  getMonthKey,
+  getTimeString,
+  pluralize,
+  shiftDate,
+  shiftMonth,
+} from './utils/date'
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://backend-barbearia.vercel.app'
-
-function getLocalISODate(date = new Date()) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
-
-function getMonthKey(dateString) {
-  return dateString.slice(0, 7)
-}
-
-function getDaysInMonth(dateString) {
-  const [year, month] = dateString.split('-').map(Number)
-  const totalDays = new Date(year, month, 0).getDate()
-
-  return Array.from({ length: totalDays }, (_, index) => {
-    const day = String(index + 1).padStart(2, '0')
-    return `${dateString.slice(0, 7)}-${day}`
-  })
-}
-
-async function fetchAppointmentsForMonth(month, signal) {
-  const response = await fetch(`${API_URL}/api/appointments?month=${month}`, {
-    signal,
-    credentials: 'include',
-  })
-
-  if (!response.ok) {
-    throw new Error('Falha ao carregar a agenda.')
-  }
-
-  return response.json()
-}
-
-async function loginWithServer(username, password) {
-  const response = await fetch(`${API_URL}/api/auth/login`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    credentials: 'include',
-    body: JSON.stringify({ username, password }),
-  })
-
-  if (!response.ok) {
-    const errorBody = await response.json().catch(() => null)
-    throw new Error(errorBody?.error || 'Usuario ou senha invalidos.')
-  }
-
-  return response.json()
-}
-
-async function validateSession(token) {
-  const response = await fetch(`${API_URL}/api/auth/session`, {
-    credentials: 'include',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  })
-
-  if (!response.ok) {
-    throw new Error('Sessao invalida.')
-  }
-
-  return response.json()
-}
-
-async function logoutSession(token) {
-  await fetch(`${API_URL}/api/auth/logout`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  })
-}
+const SESSION_PLACEHOLDER_TOKEN = 'cookie-session'
+const TOAST_DURATION_MS = 4500
 
 function App() {
-  const today = getLocalISODate()
+  const [now, setNow] = useState(() => new Date())
+  const today = getLocalISODate(now)
+
   const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [user, setUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
-  const [loginForm, setLoginForm] = useState({ username: '', password: '' })
-  const [loginError, setLoginError] = useState('')
   const [selectedDate, setSelectedDate] = useState(today)
   const [appointments, setAppointments] = useState([])
-  const [formData, setFormData] = useState({
-    client: '',
-    time: '08:00',
-    note: '',
-  })
   const [loading, setLoading] = useState(false)
-  const [apiError, setApiError] = useState('')
+  const [loadError, setLoadError] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [toasts, setToasts] = useState([])
+  const toastId = useRef(0)
+
+  // Mantém "hoje" e o destaque de "Próximo" atualizados sem precisar recarregar a página.
+  useEffect(() => {
+    const interval = setInterval(() => setNow(new Date()), 60_000)
+    return () => clearInterval(interval)
+  }, [])
+
+  const dismissToast = useCallback((id) => {
+    setToasts((current) => current.filter((toast) => toast.id !== id))
+  }, [])
+
+  const pushToast = useCallback(
+    (message, type = 'success') => {
+      toastId.current += 1
+      const id = toastId.current
+
+      setToasts((current) => [...current.slice(-2), { id, message, type }])
+      setTimeout(() => dismissToast(id), TOAST_DURATION_MS)
+    },
+    [dismissToast],
+  )
+
+  const handleApiError = useCallback(
+    (error) => {
+      if (error.status === 401) {
+        setIsAuthenticated(false)
+        pushToast('Sua sessão expirou. Entre novamente.', 'error')
+        return
+      }
+
+      pushToast(error.message, 'error')
+    },
+    [pushToast],
+  )
 
   useEffect(() => {
-    validateSession('cookie-session')
-      .then(() => {
+    validateSession(SESSION_PLACEHOLDER_TOKEN)
+      .then((session) => {
+        setUser(session?.user ?? null)
         setIsAuthenticated(true)
       })
-      .catch(() => {
-        setIsAuthenticated(false)
-      })
-      .finally(() => {
-        setAuthLoading(false)
-      })
+      .catch(() => setIsAuthenticated(false))
+      .finally(() => setAuthLoading(false))
   }, [])
 
   const monthKey = getMonthKey(selectedDate)
@@ -121,14 +100,18 @@ function App() {
 
     async function loadAppointments() {
       setLoading(true)
-      setApiError('')
+      setLoadError(false)
 
       try {
-        const nextAppointments = await fetchAppointmentsForMonth(monthKey, controller.signal)
-        setAppointments(nextAppointments)
+        setAppointments(await fetchAppointmentsForMonth(monthKey, controller.signal))
       } catch (error) {
-        if (error.name !== 'AbortError') {
-          setApiError('Nao foi possivel carregar a agenda do servidor.')
+        if (!controller.signal.aborted) {
+          if (error.status === 401) {
+            // Sessão expirou (ou foi encerrada em outro aparelho): volta para o login.
+            setIsAuthenticated(false)
+          } else {
+            setLoadError(true)
+          }
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -140,13 +123,12 @@ function App() {
     loadAppointments()
 
     return () => controller.abort()
-  }, [isAuthenticated, monthKey])
+  }, [isAuthenticated, monthKey, reloadKey])
 
   const dayAppointments = useMemo(
     () =>
       appointments
         .filter((appointment) => appointment.date === selectedDate)
-        .slice()
         .sort((first, second) => first.time.localeCompare(second.time)),
     [appointments, selectedDate],
   )
@@ -156,356 +138,225 @@ function App() {
     [appointments, monthKey],
   )
 
-  const monthDays = useMemo(() => getDaysInMonth(selectedDate), [selectedDate])
-
   const monthSummary = useMemo(() => {
     const total = monthAppointments.length
     const done = monthAppointments.filter((appointment) => appointment.done).length
-    const pending = total - done
 
-    return { total, done, pending }
+    return { total, done, pending: total - done }
   }, [monthAppointments])
 
-  const dayTotals = useMemo(() => {
-    return monthAppointments.reduce((accumulator, appointment) => {
-      accumulator[appointment.date] = (accumulator[appointment.date] || 0) + 1
-      return accumulator
-    }, {})
-  }, [monthAppointments])
+  const daySummary = useMemo(() => {
+    const total = dayAppointments.length
+    const done = dayAppointments.filter((appointment) => appointment.done).length
 
-  const handleLoginChange = (event) => {
-    const { name, value } = event.target
-    setLoginForm((current) => ({
-      ...current,
-      [name]: value,
-    }))
-  }
+    return { total, done, pending: total - done }
+  }, [dayAppointments])
 
-  const handleLoginSubmit = (event) => {
-    event.preventDefault()
+  const dayTotals = useMemo(
+    () =>
+      monthAppointments.reduce((accumulator, appointment) => {
+        const entry = accumulator[appointment.date] || { total: 0, done: 0 }
+        entry.total += 1
+        if (appointment.done) entry.done += 1
+        accumulator[appointment.date] = entry
+        return accumulator
+      }, {}),
+    [monthAppointments],
+  )
 
-    const username = loginForm.username.trim().toLowerCase()
-    const password = loginForm.password
+  const isToday = selectedDate === today
 
-    loginWithServer(username, password)
-      .then(() => {
-        setIsAuthenticated(true)
-        setLoginError('')
-        setLoginForm({ username: '', password: '' })
-      })
-      .catch((error) => {
-        setLoginError(error.message)
-      })
+  // Primeiro atendimento pendente de hoje que ainda não passou do horário atual.
+  const nextAppointment = useMemo(() => {
+    if (!isToday) return null
+    const currentTime = getTimeString(now)
+
+    return (
+      dayAppointments.find((appointment) => !appointment.done && appointment.time >= currentTime) ||
+      null
+    )
+  }, [dayAppointments, isToday, now])
+
+  const takenTimes = useMemo(
+    () => dayAppointments.map((appointment) => appointment.time),
+    [dayAppointments],
+  )
+
+  const handleLogin = async (username, password) => {
+    const session = await loginWithServer(username, password)
+    setUser(session?.user ?? null)
+    setIsAuthenticated(true)
   }
 
   const handleLogout = () => {
-    logoutSession('cookie-session').catch(() => null)
+    logoutSession(SESSION_PLACEHOLDER_TOKEN).catch(() => null)
     setIsAuthenticated(false)
-    setApiError('')
-    setLoginError('')
+    setUser(null)
+    setAppointments([])
+    setLoadError(false)
+    setSelectedDate(getLocalISODate())
   }
 
-  const handleChange = (event) => {
-    const { name, value } = event.target
-    setFormData((current) => ({
-      ...current,
-      [name]: value,
-    }))
+  const handleChangeDate = (value) => {
+    // O campo de data nativo devolve '' quando o usuário limpa o valor.
+    if (value) setSelectedDate(value)
   }
 
-  const handleSubmit = async (event) => {
-    event.preventDefault()
-
-    if (!formData.client.trim()) {
-      return
-    }
-
+  const handleCreate = async (form) => {
     try {
-      const response = await fetch(`${API_URL}/api/appointments`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          date: selectedDate,
-          client: formData.client.trim(),
-          time: formData.time,
-          note: formData.note.trim() || 'Atendimento',
-        }),
+      const created = await createAppointment({
+        date: selectedDate,
+        client: form.client.trim(),
+        time: form.time,
+        note: form.note.trim() || 'Atendimento',
       })
 
-      if (!response.ok) {
-        throw new Error('Falha ao salvar o agendamento.')
-      }
-
-      const createdAppointment = await response.json()
-      setAppointments((current) => [createdAppointment, ...current])
-      setFormData({
-        client: '',
-        time: '08:00',
-        note: '',
-      })
-      setApiError('')
-    } catch {
-      setApiError('Nao foi possivel salvar o agendamento.')
+      setAppointments((current) => [created, ...current])
+      pushToast(`Horário de ${created.client} adicionado às ${created.time}.`)
+      return true
+    } catch (error) {
+      handleApiError(error)
+      return false
     }
   }
 
-  const toggleDone = async (appointment) => {
+  const handleToggleDone = async (appointment) => {
     try {
-      const response = await fetch(`${API_URL}/api/appointments/${appointment.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-        body: JSON.stringify({ done: !appointment.done }),
-      })
+      const updated = await updateAppointment(appointment.id, { done: !appointment.done })
 
-      if (!response.ok) {
-        throw new Error('Falha ao atualizar o agendamento.')
+      setAppointments((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+    } catch (error) {
+      if (error.status === 404) {
+        // Foi removido em outro aparelho: sincroniza a lista em vez de mostrar um erro confuso.
+        setReloadKey((current) => current + 1)
       }
-
-      const updatedAppointment = await response.json()
-      setAppointments((current) =>
-        current.map((item) => (item.id === updatedAppointment.id ? updatedAppointment : item)),
-      )
-      setApiError('')
-    } catch {
-      setApiError('Nao foi possivel atualizar o agendamento.')
+      handleApiError(error)
     }
   }
 
-  const removeAppointment = async (id) => {
+  const handleRemove = async (id) => {
     try {
-      const response = await fetch(`${API_URL}/api/appointments/${id}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      })
-
-      if (!response.ok && response.status !== 204) {
-        throw new Error('Falha ao excluir o agendamento.')
+      await deleteAppointment(id)
+    } catch (error) {
+      // 404 = já não existe, então o resultado desejado (sumir da agenda) foi alcançado.
+      if (error.status !== 404) {
+        handleApiError(error)
+        return
       }
-
-      setAppointments((current) => current.filter((appointment) => appointment.id !== id))
-      setApiError('')
-    } catch {
-      setApiError('Nao foi possivel excluir o agendamento.')
     }
+
+    setAppointments((current) => current.filter((appointment) => appointment.id !== id))
+    pushToast('Horário excluído.')
   }
 
   if (authLoading) {
     return (
-      <main className="app-shell auth-shell">
-        <section className="auth-card">
-          <p className="auth-note">Verificando sessao...</p>
-        </section>
+      <main className="auth-screen">
+        <p className="muted" role="status">
+          <span className="spinner" aria-hidden="true" /> Verificando sessão…
+        </p>
       </main>
     )
   }
 
   if (!isAuthenticated) {
     return (
-      <main className="app-shell auth-shell">
-        <section className="auth-card">
-          <div>
-            <p className="eyebrow">Acesso restrito</p>
-            <h1>Entrada do barbeiro</h1>
-            <p className="description">
-              Use o acesso simples para abrir a agenda do dia e o dashboard do mês.
-            </p>
-          </div>
-
-          <form className="auth-form" onSubmit={handleLoginSubmit}>
-            <label>
-              Usuário
-              <input
-                type="text"
-                name="username"
-                value={loginForm.username}
-                onChange={handleLoginChange}
-                autoComplete="username"
-                placeholder="Nome de Usuário"
-              />
-            </label>
-
-            <label>
-              Senha
-              <input
-                type="password"
-                name="password"
-                value={loginForm.password}
-                onChange={handleLoginChange}
-                autoComplete="current-password"
-                placeholder="********"
-              />
-            </label>
-
-            {loginError ? <p className="auth-error">{loginError}</p> : null}
-
-            <button type="submit">Entrar</button>
-          </form>
-
-         
-        </section>
-      </main>
+      <>
+        <LoginScreen onLogin={handleLogin} />
+        <Toasts toasts={toasts} onDismiss={dismissToast} />
+      </>
     )
   }
 
   return (
-    <main className="app-shell">
-      <section className="header-card">
-        <div>
-          <p className="eyebrow">Agenda do barbeiro</p>
-          <h1>Horários do dia com visão do mês</h1>
-          <p className="description">
-            Agenda organizada por dia e com uma dashboard mensal para acompanhar o
-            movimento da barbearia.
-          </p>
-        </div>
+    <>
+      <div className="pole-bar" aria-hidden="true" />
 
-        <div className="header-actions">
-          <label className="date-picker">
-            Dia
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(event) => setSelectedDate(event.target.value)}
-            />
-          </label>
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="brand">
+            <span className="brand-mark brand-mark-sm" aria-hidden="true">
+              <ScissorsIcon size={20} />
+            </span>
+            <div>
+              <p className="brand-name">Barbearia</p>
+              <p className="brand-sub">Agenda do barbeiro</p>
+            </div>
+          </div>
 
-          <button type="button" className="logout-button" onClick={handleLogout}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
+            <LogOutIcon size={16} />
             Sair
           </button>
-        </div>
-      </section>
+        </header>
 
-      {apiError ? <p className="api-error">{apiError}</p> : null}
-
-      <section className="layout-grid">
-        <form className="panel form-card" onSubmit={handleSubmit}>
-          <h2>Novo horário</h2>
-          <p className="form-hint">O atendimento será salvo no dia selecionado.</p>
-
-          <label>
-            Cliente
-            <input
-              type="text"
-              name="client"
-              value={formData.client}
-              onChange={handleChange}
-              placeholder="Nome do cliente"
-            />
-          </label>
-
-          <div className="two-columns">
-            <label>
-              Horário
-              <input type="time" name="time" value={formData.time} onChange={handleChange} />
-            </label>
-
-            <label>
-              Serviço
-              <input
-                type="text"
-                name="note"
-                value={formData.note}
-                onChange={handleChange}
-                placeholder="Corte, barba, sobrancelha..."
-              />
-            </label>
-          </div>
-
-          <button type="submit">Adicionar horário</button>
-        </form>
-
-        <section className="panel agenda-card">
-          <div className="agenda-title">
-            <div>
-              <p className="eyebrow">Dia selecionado</p>
-              <h2>{new Date(`${selectedDate}T00:00:00`).toLocaleDateString('pt-BR')}</h2>
+        <main>
+          <section className="hero" aria-label="Resumo do dia">
+            <div className="hero-text">
+              <h1>
+                {getGreeting(now)}
+                {user ? `, ${formatUserName(user.username)}` : ''}!
+              </h1>
+              <p className="muted">
+                {isToday ? 'Hoje, ' : ''}
+                {formatFullDate(selectedDate)}
+                {' · '}
+                {loading ? 'carregando agenda…' : pluralize(daySummary.total, 'horário', 'horários')}
+              </p>
             </div>
-            <span>{dayAppointments.length} horários</span>
+
+            <dl className="hero-stats">
+              <div className="stat">
+                <dt>A atender</dt>
+                <dd>{daySummary.pending}</dd>
+              </div>
+              <div className="stat stat-success">
+                <dt>Concluídos</dt>
+                <dd>{daySummary.done}</dd>
+              </div>
+              <div className="stat stat-next">
+                <dt>{nextAppointment ? `Próximo · ${nextAppointment.client}` : 'Próximo'}</dt>
+                <dd>{nextAppointment ? nextAppointment.time : '—'}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <div className="layout-grid">
+            <AppointmentForm
+              selectedDate={selectedDate}
+              takenTimes={takenTimes}
+              onSubmit={handleCreate}
+            />
+
+            <DayAgenda
+              selectedDate={selectedDate}
+              isToday={isToday}
+              appointments={dayAppointments}
+              nextId={nextAppointment?.id}
+              loading={loading}
+              loadError={loadError}
+              onRetry={() => setReloadKey((current) => current + 1)}
+              onChangeDate={handleChangeDate}
+              onStepDay={(days) => setSelectedDate((current) => shiftDate(current, days))}
+              onGoToday={() => setSelectedDate(today)}
+              onToggle={handleToggleDone}
+              onRemove={handleRemove}
+            />
           </div>
 
-          {loading ? (
-            <p className="empty-state">Carregando agenda...</p>
-          ) : dayAppointments.length === 0 ? (
-            <p className="empty-state">Nenhum horário cadastrado para esse dia.</p>
-          ) : (
-            <ul className="appointment-list">
-              {dayAppointments.map((appointment) => (
-                <li
-                  key={appointment.id}
-                  className={`appointment-item${appointment.done ? ' done' : ''}`}
-                >
-                  <div className="time-block">{appointment.time}</div>
+          <MonthCalendar
+            selectedDate={selectedDate}
+            today={today}
+            summary={monthSummary}
+            dayTotals={dayTotals}
+            onSelectDate={setSelectedDate}
+            onStepMonth={(months) => setSelectedDate((current) => shiftMonth(current, months))}
+          />
+        </main>
+      </div>
 
-                  <div className="appointment-content">
-                    <strong>{appointment.client}</strong>
-                    <p>{appointment.note}</p>
-                  </div>
-
-                  <div className="appointment-actions">
-                    <button type="button" onClick={() => toggleDone(appointment)}>
-                      {appointment.done ? 'Desmarcar' : 'Feito'}
-                    </button>
-                    <button type="button" onClick={() => removeAppointment(appointment.id)}>
-                      Excluir
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </section>
-
-      <section className="panel month-card">
-        <div className="agenda-title">
-          <div>
-            <p className="eyebrow">Mês</p>
-            <h2>Dashboard mensal</h2>
-          </div>
-          <span>{monthSummary.total} atendimentos</span>
-        </div>
-
-        <div className="month-stats">
-          <article>
-            <strong>{monthSummary.total}</strong>
-            <span>Total no mês</span>
-          </article>
-          <article>
-            <strong>{monthSummary.done}</strong>
-            <span>Concluídos</span>
-          </article>
-          <article>
-            <strong>{monthSummary.pending}</strong>
-            <span>Pendentes</span>
-          </article>
-        </div>
-
-        <div className="month-grid">
-          {monthDays.map((day) => {
-            const count = dayTotals[day] || 0
-            const isSelected = day === selectedDate
-
-            return (
-              <button
-                key={day}
-                type="button"
-                className={`month-day${isSelected ? ' selected' : ''}${count ? ' has-items' : ''}`}
-                onClick={() => setSelectedDate(day)}
-              >
-                <strong>{String(new Date(`${day}T00:00:00`).getDate()).padStart(2, '0')}</strong>
-                <span>{count ? `${count} horário(s)` : 'vazio'}</span>
-              </button>
-            )
-          })}
-        </div>
-      </section>
-    </main>
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
+    </>
   )
 }
 

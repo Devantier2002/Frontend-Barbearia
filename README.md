@@ -1,59 +1,33 @@
-# Agenda da barbearia
+# Agenda da barbearia (frontend)
 
-Agenda simples para o barbeiro organizar os horarios do dia, marcar atendimentos como feitos e acompanhar um dashboard mensal.
+Agenda simples para o barbeiro organizar os horários do dia, marcar atendimentos como concluídos e acompanhar um dashboard mensal.
+
+Frontend em React + Vite. O backend fica em outro repositório: [Backend-Barbearia](https://github.com/Devantier2002/Backend-Barbearia) (Express + Prisma + PostgreSQL).
 
 ## Estrutura
 
-- `src/` = frontend React + Vite.
-- `backend/` = API em TypeScript com Express e Prisma.
-- Neon = banco PostgreSQL usado pelo backend.
+- `src/App.jsx` — estado e chamadas à API.
+- `src/api.js` — camada de requisições (timeout, mensagens de erro em português).
+- `src/components/` — telas e peças da interface (login, formulário, agenda do dia, calendário mensal, avisos).
+- `src/utils/date.js` — funções de data e formatação.
+- `src/index.css` / `src/App.css` — tokens de design (cores, tipografia) e estilos.
 
-## Como rodar
+## Rodando localmente
 
-1. Crie um banco no Neon e copie a `DATABASE_URL`.
-2. Entre na pasta `backend/` e crie um `.env` com:
-
-```bash
-DATABASE_URL=postgresql://...
-PORT=3001
-PGSSL=true
-```
-
-3. Instale as dependencias da raiz e do backend:
+1. Suba o backend (veja o README dele). Ele precisa de um PostgreSQL e, para o login funcionar em `http://localhost`, de `COOKIE_SECURE=true` no `.env` do backend (o navegador rejeita cookie `SameSite=None` sem `Secure`).
+2. Neste repositório:
 
 ```bash
 npm install
-npm install --prefix backend
-```
-
-4. Gere o Prisma Client e aplique o schema no Neon:
-
-```bash
-npm run prisma:generate --prefix backend
-npm run prisma:push --prefix backend
-```
-
-Se o banco ainda nao tiver as tabelas, o backend tambem tenta fazer esse push sozinho na primeira execucao.
-
-5. Rode frontend e backend juntos:
-
-```bash
 npm run dev
 ```
 
-## Rotas da API
+Em desenvolvimento o front chama `/api/...` no próprio endereço e o Vite encaminha para o backend em `http://localhost:3001` (veja `vite.config.js`).
 
-- `GET /api/health`
-- `GET /api/appointments?month=YYYY-MM`
-- `POST /api/appointments`
-- `PATCH /api/appointments/:id`
-- `DELETE /api/appointments/:id`
+Na Vercel, o `vercel.json` encaminha `/api/*` para `https://backend-barbearia.vercel.app`. Assim o navegador conversa só com o domínio do front, e o cookie de login vira "do próprio site" (necessário para o Safari/iPhone). Para apontar direto para outro endereço, defina `VITE_API_URL` nas variáveis de ambiente.
 
-## Acesso local
+## Scripts
 
-- Usuario: `barbeiro`
-- Senha: `1234`
-
-## Observacao
-
-A senha local e apenas uma barreira simples para o app. Se quiser autenticacao real, o proximo passo e adicionar login no backend.
+- `npm run dev` — servidor de desenvolvimento.
+- `npm run build` — build de produção em `dist/`.
+- `npm run lint` — lint com oxlint.

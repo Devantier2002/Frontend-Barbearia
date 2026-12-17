@@ -4,9 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently \"npm run dev --prefix backend\" \"vite\"",
-    "backend": "npm run dev --prefix backend",
-    "dev:full": "concurrently \"npm run dev --prefix backend\" \"vite\"",
+    "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview"
